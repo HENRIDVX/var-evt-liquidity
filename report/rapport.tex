@@ -1,0 +1,482 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\definecolor{fond}{RGB}{247,247,247}
+\lstset{language=Python, basicstyle=\ttfamily\scriptsize, backgroundcolor=\color{fond},
+  commentstyle=\color{green!40!black}, keywordstyle=\color{blue!60!black}, breaklines=true,
+  frame=single, rulecolor=\color{gray!40}, numbers=left, numberstyle=\tiny\color{gray},
+  showstringspaces=false, columns=fullflexible}
+
+\newcommand{\VaR}{\mathrm{VaR}}
+\setlength{\emergencystretch}{2em}
+
+\title{Projet de Market Risk}
+\author{DAVROUX Henri \quad -- \quad BOUZGUENDA Adli\\[0.3em] 4A IF1}
+\date{ESILV -- 2026-2027}
+
+\begin{document}
+\maketitle
+
+\begin{center}
+\fbox{\parbox{0.9\linewidth}{\textbf{Note des élèves :} le rapport a été fait en français car Madame GAMAIN nous a signifié sa préférence au français.}}
+\end{center}
+
+\section*{Introduction}
+
+Avant de commencer, un mot sur nos choix techniques. Le sujet interdit les packages : nous avons donc tout codé en Python « à la main », sans numpy ni pandas. Nous nous sommes seulement autorisé le module de base \texttt{math} de Python, pour les fonctions usuelles (exponentielle, logarithme, racine carrée, cosinus). Cela nous a obligés à reprogrammer des choses qu'on prend d'habitude pour acquises (lire un fichier, calculer un écart-type, inverser une fonction de répartition), et c'était au final une bonne façon de bien comprendre ce que fait chaque méthode. Le code de chaque question est donné à la fin de la section correspondante.
+
+Pour toute la suite, nous travaillons sur les rendements arithmétiques journaliers $r_t = P_t/P_{t-1} - 1$, où $P_t$ est le prix de clôture du jour $t$. Nous gardons la convention du cours : la VaR de niveau $\alpha$ est l'opposé du quantile $1-\alpha$ des rendements,
+\[
+\VaR_\alpha = -F^{-1}(1-\alpha).
+\]
+
+%=====================================================================
+\section{Question A -- VaR non paramétrique avec un noyau de Laplace}
+%=====================================================================
+
+\subsection*{a) Calcul de la VaR}
+
+Pour calculer une VaR, il nous faut la loi des rendements, ou au moins sa queue gauche. La solution la plus simple serait de supposer une loi gaussienne, mais on sait que les rendements ont des queues plus épaisses, ce qui ferait sous-estimer le risque. À l'inverse, prendre directement le quantile empirique demande beaucoup de données, et nous n'avons que 512 rendements sur 2015--2016. Nous avons donc suivi la voie demandée par le sujet : estimer la loi de façon non paramétrique, avec un noyau.
+
+Plutôt que de mettre une masse ponctuelle sur chaque observation, comme le fait la loi empirique, on « étale » chaque observation avec une petite bosse, ici le noyau de Laplace $K(x) = \frac{1}{2}e^{-|x|}$. En sommant ces bosses, on obtient une fonction de répartition lisse :
+\[
+\hat F(x) = \frac{1}{n}\sum_{i=1}^n \mathcal{K}\!\left(\frac{x - X_i}{h}\right),
+\qquad
+\mathcal{K}(u) = \int_{-\infty}^u K(s)\,ds = \begin{cases} \frac{1}{2}e^{u} & \text{si } u < 0,\\[2pt] 1 - \frac{1}{2}e^{-u} & \text{si } u \ge 0. \end{cases}
+\]
+Nous avons calculé la primitive $\mathcal{K}$ à la main, en séparant les cas $u<0$ et $u \ge 0$ à cause de la valeur absolue. C'est elle qu'on code, puisque c'est la fonction de répartition qui nous intéresse pour un quantile, et pas la densité.
+
+Reste à choisir la fenêtre $h$, qui est le seul vrai choix de la méthode, et que le sujet ne fixe pas. Si $h$ est trop grand, on lisse trop et on gonfle artificiellement les queues ; s'il est trop petit, on retombe quasiment sur la loi empirique. Nous avons pris la règle de Silverman, $1{,}06\,\hat\sigma\, n^{-1/5}$. Mais cette règle est pensée pour un noyau de variance 1, alors que le noyau de Laplace a une variance de 2. Pour que les bosses aient la bonne largeur, nous avons donc divisé par $\sqrt{2}$ :
+\[
+h = \frac{1{,}06\,\hat\sigma\, n^{-1/5}}{\sqrt{2}} = 0{,}00514.
+\]
+
+Il faut ensuite trouver le $x$ tel que $\hat F(x) = 1-\alpha$. On ne sait pas inverser $\hat F$ à la main, puisque c'est une somme de 512 exponentielles. En revanche, on sait qu'elle est continue et strictement croissante : nous avons donc utilisé une dichotomie, en coupant l'intervalle en deux jusqu'à une précision de $10^{-10}$. La VaR est l'opposé du point trouvé. Le niveau $\alpha$ est un paramètre placé au début du programme principal : il suffit de changer une ligne pour recalculer la VaR. En le faisant varier, nous obtenons :
+
+\begin{table}[h]
+\centering
+\begin{tabular}{cc}
+\toprule
+Niveau $\alpha$ & VaR à un jour \\
+\midrule
+90\,\%   & 2,92\,\% \\
+95\,\%   & 3,97\,\% \\
+97,5\,\% & 4,92\,\% \\
+99\,\%   & 5,93\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Concrètement, la VaR à 99\,\% nous dit qu'en moyenne, une fois tous les 100 jours, Natixis perd plus de 5,93\,\% en une séance. La VaR augmente bien avec $\alpha$, ce qui est rassurant : plus on veut être confiant, plus on va chercher loin dans la queue.
+
+\subsection*{b) Validation sur 2017--2018}
+
+Une VaR à 99\,\% est bonne si elle est dépassée environ 1\,\% du temps : ni beaucoup plus (on sous-estimerait le risque), ni beaucoup moins (on le surestimerait). Le vrai test est de la confronter à des données qu'elle n'a pas vues. Nous avons donc gardé la VaR estimée sur 2015--2016, et compté la proportion des 510 rendements de 2017--2018 qui passent sous $-\VaR_\alpha$.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccc}
+\toprule
+Niveau $\alpha$ & Proportion attendue & Proportion observée en 2017--2018\\
+\midrule
+90\,\%   & 10\,\%  & 3,14\,\% \\
+95\,\%   & 5\,\%   & 1,57\,\% \\
+97,5\,\% & 2,5\,\% & 0,78\,\% \\
+99\,\%   & 1\,\%   & 0,20\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le résultat est net : pour tous les niveaux, la VaR est dépassée trois à cinq fois moins souvent que prévu. À 99\,\%, nous ne trouvons qu'un seul dépassement sur 510 jours, alors qu'on en attendait environ cinq.
+
+Comment expliquer ce résultat ? On pourrait d'abord soupçonner une erreur dans le code, mais le problème ne vient pas de là : il vient des données. La VaR a été estimée sur 2015--2016, une période beaucoup plus agitée pour Natixis, avec notamment une chute de plus de 17\,\% en une seule séance en juin 2016. Ces journées extrêmes pèsent lourd dans la queue de la distribution estimée, donc dans la VaR. Or 2017--2018 a été plus calme. La VaR historique suppose que la loi des rendements reste la même d'une période à l'autre : c'est précisément cette hypothèse qui ne tient pas ici.
+
+Au final, nous ne validons pas ce choix de VaR historique non paramétrique. Le noyau fait bien son travail : il décrit fidèlement les rendements passés. Mais une VaR figée ne s'adapte pas quand le marché change de régime. Pour une banque, l'erreur serait ici du côté prudent, mais elle aurait immobilisé beaucoup plus de capital que nécessaire pendant deux ans. Il faudrait plutôt une VaR qui donne plus de poids aux observations récentes, ce qui est justement l'idée de la pondération exponentielle de la question B.
+
+\subsection*{Code de la question A}
+\lstinputlisting{../code/question_a.py}
+
+%=====================================================================
+\section{Question B -- VaR Monte-Carlo d'un call}
+%=====================================================================
+
+Pour une action, la VaR se lit directement sur la loi des rendements. Pour un call, c'est plus compliqué : son prix est une fonction non linéaire du prix de l'action (la formule de Black-Scholes), donc on ne peut pas simplement transposer la VaR de l'action. L'idée est de contourner le problème : on simule beaucoup de prix possibles de l'action pour demain, on calcule le prix du call dans chaque scénario, et on lit la VaR directement sur ces prix simulés. Nous avons suivi les quatre étapes du sujet.
+
+\subsection*{Étape 1 : estimer le mouvement brownien}
+
+Le sujet parle d'un mouvement brownien standard sur l'action. Nous avons choisi le mouvement brownien géométrique, c'est-à-dire un brownien sur le logarithme du prix, comme dans le modèle de Black-Scholes du cours :
+\[
+S_t = S_0 \exp\left(m\,t + \sigma W_t\right).
+\]
+Deux raisons à ce choix : le prix reste positif, et le modèle est cohérent avec la formule de Black-Scholes qu'on utilise ensuite pour le call. Avec ce modèle, les log-rendements journaliers $\ln(S_t/S_{t-1})$ sont gaussiens, de moyenne $m$ et d'écart-type $\sigma$. Il suffit donc d'estimer ces deux paramètres sur les 1\,022 log-rendements de 2015--2018.
+
+À la question A, nous avons vu qu'une VaR qui donne le même poids à toutes les dates réagit mal quand le marché change. Ici, on donne donc plus de poids aux dates récentes : le log-rendement observé $k$ jours avant la dernière date reçoit un poids proportionnel à $e^{-\lambda k}$. La moyenne et la variance pondérées sont
+\[
+\hat m = \sum_i w_i\, x_i, \qquad \hat\sigma^2 = \sum_i w_i\,(x_i - \hat m)^2, \qquad w_i = \frac{e^{-\lambda k_i}}{\sum_j e^{-\lambda k_j}}.
+\]
+Il fallait choisir $\lambda$, qui règle la vitesse à laquelle on oublie le passé. Nous avons pris $\lambda = 0{,}03$, la valeur utilisée dans le cours, et nous avons vérifié qu'elle convenait à notre problème, pour trois raisons.
+
+Elle correspond d'abord à une demi-vie de $\ln 2 / 0{,}03 \approx 23$ jours de bourse, soit environ un mois : un rendement vieux d'un mois compte à peu près deux fois moins que celui d'hier. Or le call qu'on étudie a justement une maturité d'un mois. La volatilité qui compte pour lui est celle du mois à venir, et la meilleure information dont on dispose est celle du mois écoulé.
+
+Ensuite, l'estimation reste fiable. Avec ces poids, tout se passe comme si on estimait la volatilité sur environ 67 jours de données de même poids : c'est assez pour une volatilité, alors qu'un $\lambda$ beaucoup plus grand ne laisserait que quelques jours utiles et donnerait une estimation très bruitée.
+
+Enfin, ce choix corrige le défaut vu à la question A. Avec une pondération uniforme sur 2015--2018, les crises de 2015--2016 pèseraient autant que les derniers jours, et on retomberait sur une VaR figée. Avec une demi-vie d'un mois, ce qui s'est passé il y a deux ans ne compte presque plus.
+
+Nous obtenons
+\[
+\hat m = -0{,}52\,\% \text{ par jour}, \qquad \hat\sigma = 2{,}12\,\% \text{ par jour}.
+\]
+La dérive est très négative, et ce n'est pas un bug : avec une demi-vie de 23 jours, l'estimation est dominée par les dernières semaines de 2018, pendant lesquelles Natixis est passée de 4,88\,€ fin novembre à 4,12\,€ fin décembre. Ce point se discute, et nous y revenons à l'étape 4, où nous avons fait les calculs avec et sans cette dérive.
+
+\subsection*{Étape 2 : simuler le prix de l'action dans un jour}
+
+On se place au 31 décembre 2018, où l'action vaut $S_0 = 4{,}119$\,€. On simule $N$ prix pour le lendemain :
+\[
+S_1^{(j)} = S_0 \exp\left(\hat m + \hat\sigma Z_j\right), \qquad Z_j \sim \mathcal{N}(0,1).
+\]
+Pour tirer les nombres uniformes, nous avons utilisé un générateur congruentiel linéaire, celui de Park et Miller : on part d'un nombre $x_0 = 1$, puis on calcule $x_{n+1} = 16807\,x_n \bmod (2^{31}-1)$, et $U_n = x_n/(2^{31}-1)$ donne une suite de nombres qui se comportent comme des tirages uniformes sur $]0,1[$. Comme $x_n$ ne vaut jamais 0, $U_n$ non plus, ce qui évite un problème de logarithme juste après. Pour passer à la loi normale, nous avons utilisé la méthode de Box-Muller : à partir de deux nombres uniformes $U_1, U_2$, $Z = \sqrt{-2\ln U_1}\cos(2\pi U_2)$ suit une loi $\mathcal{N}(0,1)$. En repartant toujours de $x_0 = 1$, on retrouve les mêmes résultats à chaque exécution.
+
+Le sujet propose $N = 1\,000$, mais demande de justifier ce choix. Le problème est qu'on cherche un quantile extrême : à 99\,\%, avec $N = 1\,000$, la VaR se joue sur seulement 10 scénarios. Pour mesurer la précision, on peut regarder la proportion de scénarios sous un seuil donné : elle a un écart-type de $\sqrt{0{,}01 \times 0{,}99/N}$.
+\begin{itemize}
+\item avec $N = 1\,000$, cet écart-type vaut 0,31\,\%, donc le quantile qu'on croit être à 1\,\% peut en réalité être n'importe où entre 0,4\,\% et 1,6\,\% ;
+\item avec $N = 100\,000$, il vaut 0,03\,\%, et le quantile est entre 0,94\,\% et 1,06\,\%.
+\end{itemize}
+Nous avons donc pris $N = 100\,000$. Le calcul ne prend que quelques secondes, donc il n'y avait aucune raison de se limiter.
+
+\subsection*{Étape 3 : transformer chaque prix en prix de call}
+
+Le call est à la monnaie, donc de strike $K = S_0 = 4{,}119$\,€, de maturité un mois, avec un taux et des dividendes nuls. La formule de Black-Scholes devient
+\[
+C(S, K, \sigma, T) = S\,\Phi(d_1) - K\,\Phi(d_2), \qquad d_1 = \frac{\ln(S/K) + \sigma^2 T/2}{\sigma\sqrt{T}}, \qquad d_2 = d_1 - \sigma\sqrt{T}.
+\]
+Nous avons travaillé directement en jours de bourse, pour ne pas avoir à annualiser la volatilité : $\hat\sigma$ est journalière, et un mois compte 21 jours de bourse. Aujourd'hui, $T = 21$ jours ; demain, il reste $T = 20$ jours. Il reste à calculer $\Phi$, qui n'a pas de formule exacte. Comme la densité gaussienne est symétrique, $\Phi(x) = \frac{1}{2} + \int_0^{x} \frac{1}{\sqrt{2\pi}}e^{-t^2/2}\,dt$ (avec une intégrale négative si $x < 0$). Nous avons calculé cette intégrale avec la méthode de Simpson sur 50 intervalles : sur les valeurs de $x$ qui nous concernent, l'erreur est de l'ordre de $10^{-8}$, largement suffisante. Le call vaut aujourd'hui
+\[
+C_0 = 0{,}1596 \text{ €}.
+\]
+Pour chaque prix simulé $S_1^{(j)}$, on calcule le prix du call demain $C_1^{(j)}$, puis sa variation arithmétique $C_1^{(j)} - C_0$, comme le demande le sujet.
+
+\subsection*{Étape 4 : la VaR du call}
+
+On trie les $N$ variations simulées et on prend l'opposé du quantile empirique $1-\alpha$. Le niveau $\alpha$ est, comme à la question A, un paramètre à changer en début de programme.
+
+Nous avons fait tourner la simulation dans deux cas : avec la dérive estimée $\hat m = -0{,}52\,\%$ par jour, puis avec une dérive mise à zéro. Dans les deux cas, on garde la même volatilité et les mêmes tirages aléatoires, pour que la seule différence entre les deux résultats vienne de la dérive.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccccc}
+\toprule
+& \multicolumn{2}{c}{Avec la dérive estimée} & \multicolumn{2}{c}{Avec une dérive nulle}\\
+Niveau $\alpha$ & VaR du call & En \% de $C_0$ & VaR du call & En \% de $C_0$\\
+\midrule
+95\,\% & 0,0746\,€ & 46,7\,\% & 0,0671\,€ & 42,0\,\% \\
+99\,\% & 0,0934\,€ & 58,5\,\% & 0,0872\,€ & 54,6\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le prix du call aujourd'hui, $C_0 = 0{,}1596$\,€, est le même dans les deux cas : avec un taux nul, la formule de Black-Scholes ne dépend pas de la dérive, seulement de la volatilité.
+
+Pour comprendre la différence, il faut revenir au modèle. Le log-rendement de demain vaut $\hat m + \hat\sigma Z$ : une partie fixe, la tendance $\hat m$, et une partie aléatoire, $\hat\sigma Z$. Avec $\hat m = -0{,}52\,\%$, tous les scénarios simulés sont décalés vers le bas, donc les pertes du call sont plus fortes et la VaR augmente : de 0,0872\,€ à 0,0934\,€ à 99\,\%, soit environ 7\,\% de plus, et environ 11\,\% de plus à 95\,\%.
+
+Garder la dérive se justifie par la consigne : le sujet demande d'estimer les paramètres du brownien, et la dérive en fait partie. Le modèle reflète alors ce qui s'est passé récemment, c'est-à-dire une forte baisse de l'action en décembre 2018.
+
+La mettre à zéro se justifie par la fiabilité de l'estimation. Une moyenne de rendements est beaucoup plus difficile à estimer qu'une volatilité. Avec notre pondération, l'estimation repose en pratique sur l'équivalent d'environ 67 jours, et l'incertitude sur $\hat m$ est alors d'environ $\hat\sigma/\sqrt{67} \approx 0{,}26\,\%$ par jour. La dérive de $-0{,}52\,\%$ n'est donc qu'à deux écarts-types de zéro : elle pourrait en grande partie venir du hasard. Prolonger mécaniquement la baisse de décembre dans la VaR de demain revient à parier que la tendance va continuer, ce que rien ne garantit. Sur un horizon d'un jour, la tendance pèse de toute façon peu par rapport au hasard, ce qui explique qu'on la néglige souvent.
+
+Dans les deux cas, la conclusion principale est la même : une fois sur 100, le call perd plus de la moitié de sa valeur en une journée. C'est énorme comparé à l'action, dont la VaR à 99\,\% était de l'ordre de 6\,\% à la question A. C'est l'effet de levier de l'option : avec une maturité d'un mois et une volatilité élevée, une petite baisse de l'action fait fondre une grande partie de la valeur du call. On voit aussi pourquoi le Monte-Carlo est utile : le prix du call n'est pas proportionnel au prix de l'action, donc on ne pouvait pas déduire sa VaR par une simple règle de trois.
+
+\begin{center}
+\fcolorbox{green!50!black}{green!5}{\parbox{0.92\linewidth}{\color{green!40!black}\textbf{Note pour Adli :} on a un choix à faire sur la dérive $\hat m$. Soit on la garde ($-0{,}52\,\%$ par jour, VaR à 99\,\% de 0,0934\,€), ce qui colle à la consigne mais prolonge la chute de décembre 2018 ; soit on la met à zéro (VaR de 0,0872\,€), ce qui est plus prudent statistiquement puisqu'elle n'est qu'à deux écarts-types de zéro. Pour l'instant le rapport présente les deux. Tu préfères qu'on garde les deux, ou qu'on en retienne un seul ? Si on n'en garde qu'un, je pencherais pour garder la dérive, et laisser l'autre cas en remarque. À supprimer avant l'envoi.}}
+\end{center}
+
+\subsection*{Code de la question B}
+\lstinputlisting{../code/question_b.py}
+
+%=====================================================================
+\section{Question C -- Théorie des valeurs extrêmes}
+%=====================================================================
+
+Les questions A et B s'intéressaient à toute la distribution des rendements. Ici, on ne regarde plus que ses deux bouts : les plus fortes hausses et les plus fortes baisses de Natixis. La théorie des valeurs extrêmes (EVT) nous dit que, sous des hypothèses assez générales, le maximum d'un grand nombre de variables, une fois normalisé, suit une loi GEV :
+\[
+G_\xi(x) = \exp\left(-(1+\xi x)^{-1/\xi}\right).
+\]
+Tout se joue sur le paramètre $\xi$. Si $\xi > 0$ (loi de Fréchet), la queue est épaisse : les très grosses valeurs sont relativement fréquentes. Si $\xi = 0$ (Gumbel), la queue décroît comme une exponentielle. Si $\xi < 0$ (Weibull), la loi est bornée : il existe une valeur maximale qu'on ne dépasse jamais.
+
+Nous avons repris les prix du TD1 et calculé les 1\,022 rendements journaliers de 2015 à 2018. Pour étudier les deux queues avec la même méthode, nous avons travaillé sur les rendements pour les gains, et sur leurs opposés (les pertes) pour les baisses : la queue gauche des rendements devient ainsi la queue droite des pertes.
+
+\subsection*{a) Paramètres de la GEV par l'estimateur de Pickands}
+
+L'estimateur de Pickands du cours utilise trois statistiques d'ordre, c'est-à-dire trois valeurs de l'échantillon trié :
+\[
+\hat\xi^P_{k} = \frac{1}{\ln 2}\,\ln\left(\frac{X_{n-k+1:n} - X_{n-2k+1:n}}{X_{n-2k+1:n} - X_{n-4k+1:n}}\right).
+\]
+Il reste à choisir $k$, le nombre de valeurs extrêmes qu'on utilise. Le cours demande $k \to \infty$ et $k/n \to 0$, mais sur un échantillon fini cela ne donne pas de valeur précise. Le problème, c'est que l'estimateur de Pickands est très instable : en le calculant pour plusieurs $k$, nous avons vu qu'il change beaucoup d'une valeur à l'autre, jusqu'à changer de signe pour les gains. Le programme affiche ces valeurs pour $k$ allant de 20 à 80 par pas de 10 :
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccccccc}
+\toprule
+$k$ & 20 & 30 & 40 & 50 & 60 & 70 & 80\\
+\midrule
+$\hat\xi^P_k$ des gains & 0,27 & 0,41 & $-0{,}32$ & $-0{,}83$ & $-0{,}56$ & $-0{,}17$ & $-0{,}20$\\
+$\hat\xi^P_k$ des pertes & 0,17 & 0,06 & 0,12 & 0,27 & 0,24 & 0,10 & 0,06\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Plutôt que de choisir un $k$ au hasard, nous avons donc fait la moyenne de l'estimateur pour tous les $k$ entre 20 et 80, c'est-à-dire en utilisant entre 2\,\% et 8\,\% des observations les plus extrêmes. Cela lisse les variations d'un $k$ à l'autre.
+
+Pour avoir tous les paramètres de la GEV, il faut aussi une échelle $a$ et une position $b$. Nous les avons tirées de la formule de la VaR-EVT du cours avec l'estimateur de Pickands. En identifiant cette formule avec la forme générale $\VaR = \frac{(k/(n(1-p)))^{\xi} - 1}{\xi}\,a + b$, on obtient
+\[
+b = X_{n-k_0+1:n}, \qquad a = \frac{\hat\xi\,\left(X_{n-k_0+1:n} - X_{n-2k_0+1:n}\right)}{1 - 2^{-\hat\xi}},
+\]
+avec $k_0 = 50$, le milieu de notre plage. Ces paramètres décrivent la loi du maximum sur des blocs de $n/k_0 \approx 20$ jours, soit à peu près le plus gros gain ou la plus grosse perte d'un mois.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Queue & $\hat\xi$ & Échelle $a$ & Position $b$\\
+\midrule
+Gains  & $-0{,}185$ & 0,78\,\% & 3,09\,\% \\
+Pertes & $+0{,}175$ & 1,49\,\% & 3,19\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Pour les pertes, le résultat est assez net : $\hat\xi$ est positif pour 57 des 61 valeurs de $k$ entre 20 et 80, et vaut $0{,}175$ en moyenne. La queue des pertes est donc de type Fréchet, c'est-à-dire épaisse. Concrètement, les très fortes baisses ne sont pas des accidents impossibles : elles arrivent bien plus souvent que ne le prévoirait une loi gaussienne. La plus forte baisse de l'échantillon, $-17{,}1\,\%$ en une séance, en est l'illustration. L'échelle est aussi deux fois plus grande que pour les gains : les pertes extrêmes sont plus dispersées.
+
+Pour les gains, il faut être plus prudent. La moyenne donne $\hat\xi = -0{,}185$, ce qui suggère une loi de Weibull, donc bornée. Mais l'estimateur change de signe selon $k$ (il n'est positif que pour 12 des 61 valeurs testées), et la borne qu'on en déduirait, $b - a/\hat\xi \approx 7{,}3\,\%$ pour le maximum mensuel, est déjà dépassée dans nos données, où la plus forte hausse vaut $+9{,}0\,\%$. On ne peut donc pas conclure que les gains sont bornés. Ce qu'on peut dire, c'est que leur queue est nettement moins épaisse que celle des pertes, avec un $\hat\xi$ proche de zéro ou négatif.
+
+Nous retrouvons ainsi une asymétrie classique des actions : les marchés baissent plus brutalement qu'ils ne montent. Pour un gestionnaire de risque, c'est la queue des pertes qui compte, et elle est épaisse. Une VaR gaussienne sous-estimerait donc le risque extrême.
+
+\subsection*{b) Indice extrémal par la méthode des runs}
+
+L'EVT de base suppose des rendements indépendants. Or on sait que les grosses variations arrivent souvent en série : une journée de forte baisse est souvent suivie d'autres journées agitées. L'indice extrémal $\theta \in [0, 1]$ du théorème de Leadbetter mesure ce phénomène. Si $\theta = 1$, les extrêmes sont isolés ; plus $\theta$ est petit, plus ils arrivent en grappes (clusters), et $1/\theta$ donne la taille moyenne d'un cluster.
+
+Le cours propose deux méthodes de declustering. Nous avons choisi les runs, parce qu'elle suit le temps de façon continue, sans dépendre d'un découpage en blocs fixes. On considère qu'un cluster se termine quand une valeur dépasse le seuil $u$ et qu'aucune des $r$ valeurs suivantes ne le dépasse :
+\[
+\hat\theta^R(u; r) = \frac{\sum_{i=1}^{n-r} \mathbf{1}(X_i > u,\; M_{i,i+r} \le u)}{\sum_{i=1}^{n-r} \mathbf{1}(X_i > u)}.
+\]
+Il faut choisir deux paramètres. Pour le seuil $u$, nous avons pris la 30\textsuperscript{e} plus grande valeur, soit environ 3\,\% des jours : c'est assez haut pour ne garder que de vrais extrêmes, tout en ayant une trentaine de dépassements. Pour la longueur du run, nous avons pris $r = 5$ jours, une semaine de bourse : deux extrêmes séparés de moins d'une semaine sont considérés comme faisant partie du même épisode.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Queue & Seuil $u$ & Indice extrémal $\hat\theta$ & Taille moyenne d'un cluster $1/\hat\theta$\\
+\midrule
+Gains  & 3,99\,\% & 0,72 & 1,4 jour\\
+Pertes & 4,08\,\% & 0,72 & 1,4 jour\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sur les 29 dépassements de chaque queue, seuls 21 sont suivis d'une semaine calme : les extrêmes ne sont donc pas indépendants. Il faut quand même nuancer ce chiffre. Même avec des rendements indépendants, la méthode ne donnerait pas exactement 1 : la probabilité qu'aucun des 5 jours suivants ne dépasse un seuil franchi 3\,\% du temps vaut $(1 - 0{,}03)^5 \approx 0{,}86$. Notre $\hat\theta = 0{,}72$ est nettement en dessous, ce qui confirme une vraie dépendance, plus modérée que ne le laisse croire le chiffre brut.
+
+Ce résultat est cohérent avec le regroupement des volatilités vu en cours : les périodes de crise concentrent plusieurs journées extrêmes. Il a une conséquence directe pour la gestion du risque : une VaR-EVT calculée sous hypothèse d'indépendance sous-estime le risque de subir plusieurs grosses pertes rapprochées. Le théorème de Leadbetter permet de corriger cela, puisque la loi du maximum devient $G^\theta$ au lieu de $G$.
+
+\subsection*{Code de la question C}
+\lstinputlisting{../code/question_c.py}
+
+%=====================================================================
+\section{Question D -- Modèle d'Almgren et Chriss}
+%=====================================================================
+
+On change ici de point de vue. Jusqu'à présent, on mesurait le risque de détenir une position ; maintenant, on veut la vendre. Le problème, c'est que vendre a un coût : chaque ordre fait baisser le prix, d'autant plus qu'il est gros. Si on vend tout d'un coup, on paie cher cet impact. Si on vend lentement, on limite l'impact mais on reste exposé aux variations du prix plus longtemps. Le modèle d'Almgren et Chriss formalise ce compromis.
+
+Nous avons utilisé les données du TD4 : 1\,001 transactions sur une journée (ramenée à 24 heures), avec pour chacune la date, le spread, le signe (achat ou vente), le prix juste avant la transaction et, pour 137 d'entre elles seulement, le volume.
+
+\bigskip
+\noindent\textbf{NDA :} les données du TD4 sont fournies au format Excel (.xlsx). Nous avons ouvert le fichier dans Excel et enregistré la feuille au format CSV, avec des points-virgules comme séparateurs, sans rien modifier aux données. Le fichier obtenu, \texttt{dataset\_td4.csv}, est joint au code : notre programme Python le lit comme un simple fichier texte.
+
+Pour ne pas dépendre de cette conversion faite à la main, nous avons aussi programmé la question en VBA, directement sur le fichier Excel fourni. Les deux programmes donnent les mêmes résultats.
+
+\bigskip
+
+\subsection*{a) Estimation des paramètres}
+
+Dans le modèle du cours, on vend une quantité $X$ en $N$ tranches $n_1, \dots, n_N$, à intervalles de temps $\tau$. Le prix suit une marche aléatoire, à laquelle s'ajoute l'impact de nos ventes :
+\[
+S_k = S_{k-1} + \sigma\sqrt{\tau}\,\varepsilon_k - \tau\, g\!\left(\frac{n_k}{\tau}\right), \qquad \bar S_k = S_k - h\!\left(\frac{n_k}{\tau}\right),
+\]
+avec un impact permanent linéaire $g(v) = \gamma v$, qui déplace durablement le prix, et un impact temporaire $h(v) = \xi\,\mathrm{sgn}(v) + \eta v$, qui ne pénalise que la transaction en cours. Il y a donc quatre paramètres à estimer : $\xi$, $\sigma$, $\gamma$ et $\eta$. Comme le sujet ne permet qu'une transaction par heure, nous avons pris $\tau = 1$ heure et exprimé tous les paramètres à cette échelle.
+
+Le demi-spread $\xi$ est le plus simple : c'est le coût qu'on paie de toute façon en traversant la fourchette. On prend la moitié du spread moyen, soit $\xi = 0{,}0503$\,€ par action.
+
+Pour la volatilité $\sigma$, nous avons relevé le prix au début de chaque heure, puis calculé l'écart-type des 24 variations horaires : $\sigma = 0{,}478$\,€ par heure. On travaille en euros et non en pourcentage, puisque le modèle est une marche aléatoire arithmétique.
+
+Pour l'impact, l'idée est de regarder comment le prix bouge après une transaction, en fonction de son volume signé (positif pour un achat, négatif pour une vente). Nous avons régressé la variation de prix $P_{i+L} - P_i$ sur $\mathrm{signe}_i \times \mathrm{volume}_i$, sur les 137 transactions dont le volume est connu. La pente donne l'impact par action :
+\begin{itemize}
+\item juste après la transaction ($L = 1$), la pente vaut $5{,}02 \times 10^{-4}$\,€ par action, avec un $R^2$ de 0,92 : c'est l'impact total, permanent et temporaire ;
+\item 150 transactions plus tard (environ 3 heures et demie), il ne reste que $\gamma = 2{,}45 \times 10^{-4}$\,€ par action : c'est la partie permanente. Nous avons choisi ce délai parce qu'au TD4, avec le modèle de Bouchaud, nous avions vu que l'impact décroît sur 100 à 150 transactions environ, puis se stabilise.
+\end{itemize}
+La partie temporaire est la différence des deux : $\eta = 2{,}58 \times 10^{-4}$\,€ par action. Ce qui compte dans le calcul de la stratégie est $\hat\eta = \eta - \gamma/2 = 1{,}35 \times 10^{-4}$, qui doit être positif pour que le problème ait une solution : c'est bien le cas.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcc}
+\toprule
+Paramètre & Valeur & Méthode\\
+\midrule
+$\xi$ (demi-spread) & 0,0503\,€ & moitié du spread moyen\\
+$\sigma$ (volatilité horaire) & 0,478\,€ & écart-type des variations horaires du prix\\
+$\gamma$ (impact permanent) & $2{,}45 \times 10^{-4}$\,€/action & régression 150 transactions après\\
+$\eta$ (impact temporaire) & $2{,}58 \times 10^{-4}$\,€/action & impact immédiat moins impact permanent\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le modèle est-il bien spécifié ? Nous pensons que non, pour plusieurs raisons.
+
+D'abord, l'impact n'est pas vraiment linéaire. En refaisant la même régression avec la racine carrée du volume au lieu du volume, le $R^2$ monte de 0,92 à 0,97. L'impact est donc concave : doubler le volume ne double pas l'impact. Sur les petits volumes observés (de 2 à 694 actions), la différence est faible. Mais pour liquider de grosses positions, il faut extrapoler très loin, et l'hypothèse linéaire surestime alors fortement l'impact.
+
+Ensuite, la séparation entre impact permanent et temporaire est artificielle. En réalité, l'impact décroît petit à petit, et la valeur de $\gamma$ dépend du délai qu'on choisit pour dire qu'il est \og permanent \fg{}. C'est justement ce que le modèle de Bouchaud décrit mieux.
+
+Enfin, les données elles-mêmes sont limitées : seuls 137 volumes sur 1\,001 sont connus, le spread n'est pas constant contrairement à ce que suppose le modèle, et la volatilité est estimée sur 24 points seulement, en incluant l'impact des autres transactions de la journée.
+
+\subsection*{b) Stratégie de liquidation}
+
+Il nous faut encore deux choix que le sujet ne donne pas : la taille $X$ de la position et l'aversion au risque $\lambda$. Nous avons repris ceux du TD4. Pour la taille, nous avons pris trois cas : une petite position ($X = 100$ actions), une moyenne ($X = 10\,000$, environ 10\,\% du volume échangé dans la journée) et une énorme ($X = 200\,000$, environ deux jours de volume). Pour l'aversion au risque, nous avons pris $\lambda = 10^{-6}$ par euro, ce qui correspond à une aversion relative de l'ordre de 1 pour une position d'environ un million d'euros.
+
+On minimise la perte espérée augmentée de sa variance, $E + \lambda V$, avec
+\[
+E = \xi X + \frac{1}{2}\gamma X^2 + \hat\eta \sum_{k=1}^N n_k^2, \qquad V = \sigma^2 \sum_{k=1}^N x_k^2,
+\]
+où $x_k$ est la quantité qui reste après la $k$-ième heure. La solution du cours est
+\[
+x_k = X\,\frac{\sinh\left(\kappa(N - k)\right)}{\sinh(\kappa N)}, \qquad \cosh(\kappa) - 1 = \frac{\lambda\sigma^2}{2\hat\eta},
+\]
+avec $N = 24$ heures. Nous trouvons $\kappa = 0{,}041$ par heure, soit $\kappa N \approx 1$.
+
+Concrètement, la stratégie est proche d'une vente à vitesse constante (TWAP), mais un peu plus rapide au début : on vend 5,35\,\% de la position la première heure, puis un peu moins chaque heure, jusqu'à 3,56\,\% à la dernière. La légère accélération au début vient de l'aversion au risque : tant qu'on détient les actions, on subit la volatilité du prix, donc on a intérêt à s'en débarrasser un peu plus vite. Si on était neutre au risque ($\lambda = 0$), on vendrait exactement la même quantité chaque heure.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+& $X = 100$ & $X = 10\,000$ & $X = 200\,000$\\
+\midrule
+Perte espérée & 6,3\,€ & 13\,308\,€ & 5\,132\,009\,€\\
+Écart-type de la perte & 123\,€ & 12\,271\,€ & 245\,416\,€\\
+Perte espérée / valeur de la position & 0,06\,\% & 1,3\,\% & 25,4\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les proportions vendues chaque heure sont les mêmes pour les trois tailles. C'est une conséquence du modèle linéaire : la perte espérée et la variance sont toutes les deux proportionnelles à $X^2$ (aux termes de spread près), donc l'arbitrage entre les deux ne dépend pas de la taille. C'est peu réaliste : en pratique, on ne liquide pas 100 actions et 200\,000 actions de la même façon.
+
+Pour la petite position, la perte espérée vient surtout du spread (5\,€ sur 6,3\,€), et c'est le risque de prix qui domine. Pour la position moyenne, l'impact devient le coût principal, à 1,3\,\% de la valeur. Pour la position énorme, le résultat n'est pas crédible : l'impact permanent ferait baisser le prix de $\gamma X = 49$\,€, soit la moitié du prix de l'action, et on perdrait un quart de la valeur de la position. C'est la limite de l'hypothèse linéaire évoquée plus haut. Pour une telle position, il faudrait étaler la liquidation sur plusieurs jours, et utiliser un modèle d'impact concave.
+
+\subsection*{Code de la question D}
+\paragraph{En Python} (à lancer depuis la racine du dépôt, les données étant dans \texttt{data/})
+\lstinputlisting{../code/question_d.py}
+
+\paragraph{En VBA} (à placer dans un module du fichier \texttt{Dataset\_TD4.xlsx}, puis lancer la macro \texttt{QuestionD} ; les résultats s'écrivent dans une nouvelle feuille)
+\lstinputlisting[language={[Visual]Basic}]{../code/question_d_vba.bas}
+
+%=====================================================================
+\section{Question E -- Corrélation multirésolution et exposant de Hurst}
+%=====================================================================
+
+Cette dernière question porte sur une idée qu'on a vue en fin de cours : le risque ne se mesure pas de la même façon selon l'échelle de temps à laquelle on regarde les prix. Une corrélation calculée sur des rendements de 15 minutes n'est pas forcément la même que sur des rendements journaliers, et une volatilité journalière ne se transforme pas forcément en volatilité annuelle avec la règle de la racine du temps.
+
+Nous avons utilisé les données du TD5 : les plus hauts et plus bas de trois taux de change (GBPEUR, SEKEUR et CADEUR), toutes les 15 minutes, du 7 mars au 7 septembre 2016, soit 12\,929 cotations. Comme le demande le sujet, nous avons pris pour chaque date la moyenne du plus haut et du plus bas, puis calculé les log-rendements sur ce pas de 15 minutes. Nous avons choisi des log-rendements parce qu'ils s'additionnent dans le temps : la somme de plusieurs rendements de 15 minutes donne exactement le rendement sur la période totale, ce qui est pratique pour les ondelettes.
+
+\bigskip
+\noindent\textbf{NDA :} comme pour la question D, les données sont fournies au format Excel. Nous les avons enregistrées au format CSV (fichier \texttt{dataset\_td5.csv}, joint au code), sans modifier les valeurs.
+
+\bigskip
+
+\subsection*{a) Corrélation multirésolution avec les ondelettes de Haar}
+
+L'ondelette de Haar est la plus simple des ondelettes. Sa fonction d'échelle est $\varphi = \mathbf{1}_{[0,1)}$ : à l'échelle $2^j$, le coefficient d'échelle d'une série de rendements est donc, à un facteur $2^{-j/2}$ près, la somme de $2^j$ rendements consécutifs, c'est-à-dire le rendement sur une période de $2^j \times 15$ minutes. Comme indiqué dans le cours, on calcule ce coefficient à chaque date, avec recouvrement des fenêtres :
+\[
+c_{j,k} = 2^{-j/2}\sum_{i=k-2^j+1}^{k} r_i.
+\]
+Pour chaque échelle $j$ de 0 (15 minutes) à 10 (256 heures, environ dix jours), nous avons calculé ces coefficients pour les trois taux de change, puis la corrélation des coefficients entre chaque paire. Le facteur $2^{-j/2}$ ne change rien aux corrélations, mais il rend les coefficients comparables d'une échelle à l'autre.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ccccc}
+\toprule
+$j$ & Échelle & GBPEUR / SEKEUR & GBPEUR / CADEUR & SEKEUR / CADEUR\\
+\midrule
+0  & 15 min & 0,19 & 0,25 & 0,19\\
+1  & 30 min & 0,22 & 0,24 & 0,20\\
+2  & 1 h    & 0,25 & 0,22 & 0,19\\
+3  & 2 h    & 0,28 & 0,18 & 0,19\\
+4  & 4 h    & 0,34 & 0,14 & 0,22\\
+5  & 8 h    & 0,37 & 0,19 & 0,27\\
+6  & 16 h   & 0,38 & 0,22 & 0,32\\
+7  & 32 h   & 0,36 & 0,19 & 0,37\\
+8  & 64 h   & 0,37 & 0,20 & 0,42\\
+9  & 128 h  & 0,30 & 0,17 & 0,45\\
+10 & 256 h  & 0,21 & 0,14 & 0,55\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On observe bien un effet Epps sur deux des trois paires. Pour SEKEUR et CADEUR, la corrélation passe de 0,19 à 15 minutes à 0,55 à environ dix jours. Pour GBPEUR et SEKEUR, elle double, de 0,19 à 0,38, entre 15 minutes et 16 heures. Autrement dit, plus on regarde les prix de près, moins ils semblent liés.
+
+Comment l'expliquer ? Deux taux de change réagissent aux mêmes informations (une annonce de la BCE fait bouger les trois, puisqu'ils sont tous exprimés en euros), mais pas au même instant. Les cotations ne sont pas mises à jour en même temps, et l'information met un peu de temps à passer d'un marché à l'autre, surtout pour une devise moins liquide comme la couronne suédoise. Sur 15 minutes, ce décalage casse une partie de la corrélation ; sur plusieurs heures ou plusieurs jours, il devient négligeable, et la corrélation « réelle » réapparaît. Il faut aussi tenir compte du bruit de microstructure : à très haute fréquence, une partie des variations de prix n'est que du bruit propre à chaque marché, qui ne se corrèle pas avec les autres.
+
+La paire GBPEUR / CADEUR ne montre pas d'effet Epps net : sa corrélation reste entre 0,14 et 0,25 à toutes les échelles. Pour la livre, la période étudiée contient le référendum sur le Brexit (juin 2016). La livre a alors connu des mouvements très forts et propres au Royaume-Uni, qui ne concernent pas les autres devises. À grande échelle, ces mouvements dominent, ce qui explique aussi pourquoi la corrélation de GBPEUR avec SEKEUR redescend au-delà de 64 heures. Enfin, il faut rester prudent sur les plus grandes échelles : sur six mois, il n'y a qu'une douzaine de périodes de dix jours qui ne se chevauchent pas, donc ces corrélations sont estimées avec peu d'information.
+
+\subsection*{b) Exposant de Hurst et volatilité annualisée}
+
+L'exposant de Hurst $H$ décrit comment la volatilité grandit avec l'horizon : pour un mouvement brownien fractionnaire, l'écart-type des variations sur une durée $t$ est proportionnel à $t^H$. Pour un mouvement brownien classique, $H = 1/2$, d'où la règle habituelle de la racine du temps. Si $H > 1/2$, les variations ont tendance à se prolonger (persistance) ; si $H < 1/2$, elles ont tendance à se corriger (retour à la moyenne).
+
+Nous avons utilisé l'estimateur du cours, qui compare les variations du log-prix sur un pas et sur un pas double :
+\[
+\hat H = \frac{1}{2}\log_2\left(\frac{M_2'}{M_2}\right),
+\]
+où $M_2$ est la moyenne des carrés des variations sur un jour et $M_2'$ sur deux jours. Pour un mouvement brownien fractionnaire, le rapport $M_2'/M_2$ vaut $2^{2H}$. Comme le marché des changes cote 24 heures sur 24, un jour correspond à 96 cotations de 15 minutes. Au lieu de garder seulement les variations qui ne se chevauchent pas, nous avons utilisé toutes les variations d'un jour et de deux jours, quelle que soit l'heure de départ. Avec seulement six mois de données, l'estimateur variait beaucoup selon le jour de départ choisi ; utiliser toutes les fenêtres rend l'estimation plus stable.
+
+La volatilité annualisée s'obtient alors à partir de la volatilité journalière :
+\[
+\sigma_{\text{an}} = \sigma_{\text{jour}} \times 252^{H},
+\]
+avec 252 jours de bourse par an. Pour comparer, nous avons aussi calculé la version habituelle avec $\sqrt{252}$, qui suppose $H = 1/2$.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Taux & $\hat H$ & Volatilité journalière & Volatilité annualisée avec $\hat H$ & Avec $\sqrt{252}$\\
+\midrule
+GBPEUR & 0,59 & 0,82\,\% & 21,7\,\% & 13,0\,\%\\
+SEKEUR & 0,45 & 0,31\,\% & 3,7\,\%  & 4,9\,\%\\
+CADEUR & 0,39 & 0,54\,\% & 4,6\,\%  & 8,6\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La livre a un exposant de Hurst supérieur à 1/2 : ses variations ont été persistantes sur la période. C'est cohérent avec la forte tendance baissière de la livre autour du Brexit (de 1,29 à 1,19\,€ environ sur la période) : les baisses s'enchaînaient au lieu de se compenser. Sa volatilité annualisée est donc bien plus forte que ce que donnerait la règle de la racine du temps (21,7\,\% au lieu de 13,0\,\%).
+
+À l'inverse, la couronne suédoise et surtout le dollar canadien ont un exposant inférieur à 1/2 : leurs variations journalières ont tendance à se corriger. Sur un an, le risque est alors plus faible que ce que prévoit la racine du temps. Pour le dollar canadien, la volatilité annualisée est presque divisée par deux (4,6\,\% au lieu de 8,6\,\%).
+
+Ces résultats montrent que la règle de la racine du temps peut beaucoup se tromper quand on annualise un risque. Il faut quand même les prendre avec prudence : $H$ est estimé sur six mois avec des pas d'un et deux jours, puis utilisé pour extrapoler à un an, soit 252 jours. Une petite erreur sur $H$ change beaucoup le résultat : pour la livre, passer de $H = 0{,}59$ à $H = 0{,}55$ ferait passer la volatilité annualisée de 21,7\,\% à environ 17\,\%.
+
+\subsection*{Code de la question E}
+\lstinputlisting{../code/question_e.py}
+
+%=====================================================================
+\section*{Conclusion}
+%=====================================================================
+
+Ce projet nous a fait parcourir les principales façons de mesurer le risque de marché, et surtout leurs limites. Un même fil revient dans toutes les questions : un modèle n'est utile que si ses hypothèses tiennent sur les données.
+
+À la question A, la VaR historique décrivait bien les rendements passés de Natixis, mais elle a fortement surestimé le risque des deux années suivantes, parce qu'elle suppose une loi stable dans le temps. La question B a montré l'intérêt du Monte-Carlo pour un produit non linéaire comme un call, dont la VaR atteint plus de la moitié de sa valeur en un jour, et l'importance des choix d'estimation, comme la pondération exponentielle ou la dérive. La question C a confirmé que les pertes extrêmes de Natixis ont une queue épaisse, plus épaisse que celle des gains, et qu'elles arrivent par grappes, ce qui remet en cause l'hypothèse d'indépendance. À la question D, le modèle d'Almgren et Chriss donne une stratégie de liquidation simple et raisonnable pour des positions modérées, mais son hypothèse d'impact linéaire le rend inutilisable pour de très grosses positions. Enfin, la question E a montré que la corrélation et la volatilité dépendent de l'échelle de temps : la corrélation entre devises augmente avec l'horizon (effet Epps), et la règle de la racine du temps peut fortement se tromper quand on annualise une volatilité.
+
+Au final, aucune de ces méthodes ne donne « le » bon chiffre du risque. Chacune répond à une question précise, sous des hypothèses précises. Le travail du gestionnaire de risque est justement de savoir lesquelles sont raisonnables, et de vérifier ses modèles sur des données qu'ils n'ont pas vues.
+
+\end{document}
